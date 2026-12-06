@@ -12,6 +12,7 @@
   "scripts": {},
   "dependencies": {
     "@etd/env": "workspace:*",
+    "@mistralai/mistralai": "^4.1.0",
     "@trpc/client": "catalog:",
     "@trpc/server": "catalog:",
     "dotenv": "catalog:",
