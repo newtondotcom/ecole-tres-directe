@@ -29,12 +29,19 @@ import {
 } from "lucide-react";
 import { useAuthStore } from "@/stores/auth";
 import { cn } from "@/lib/utils";
-import { Link, useRouter, Outlet, createFileRoute } from "@tanstack/react-router";
+import {
+  Link,
+  useRouter,
+  useRouterState,
+  Outlet,
+  createFileRoute,
+} from "@tanstack/react-router";
 import { PATREON_URL } from "@/lib/patreon";
 
 export const Route = createFileRoute("/dashboard")({
   component: DashboardLayout,
 });
+
 const menuItems = [
   {
     title: "Tableau de bord",
@@ -56,13 +63,29 @@ const menuItems = [
     icon: Settings,
     url: "/dashboard/settings",
   },
-];
+] as const;
+
+function isMenuItemActive(pathname: string, url: string) {
+  const normalizedPath =
+    pathname.length > 1 && pathname.endsWith("/")
+      ? pathname.slice(0, -1)
+      : pathname;
+
+  if (url === "/dashboard") {
+    return normalizedPath === "/dashboard";
+  }
+
+  return (
+    normalizedPath === url || normalizedPath.startsWith(`${url}/`)
+  );
+}
 
 export default function DashboardLayout() {
   const { account, resetAuthData, isAuthenticated, isLoading, isPatreonSubscribed } =
     useAuthStore();
   const router = useRouter();
-  const pathname = router.state.location.pathname;
+  // useRouter() does not subscribe to location changes; useRouterState does.
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [isMounted, setIsMounted] = useState(false);
 
   // Fix hydration mismatch by only rendering client-side dependent content after mount
@@ -139,11 +162,12 @@ export default function DashboardLayout() {
               <SidebarMenu>
                 {menuItems.map((item) => (
                   <SidebarMenuItem key={item.title}>
-                    <SidebarMenuButton isActive={pathname === item.url}>
-                      <Link to={item.url} className="w-full flex flex-row items-center gap-2">
-                        <item.icon />
-                        <span>{item.title}</span>
-                      </Link>
+                    <SidebarMenuButton
+                      isActive={isMenuItemActive(pathname, item.url)}
+                      render={<Link to={item.url} />}
+                    >
+                      <item.icon />
+                      <span>{item.title}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}
