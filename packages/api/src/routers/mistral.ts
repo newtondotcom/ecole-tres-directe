@@ -220,7 +220,7 @@ export const mistralRouter = router({
           model: "mistral-large-latest",
           temperature: 0.4,
           // Reasoning models spend tokens on thinking first; keep headroom for the final text.
-          maxTokens: 1024,
+          maxTokens: 2048,
           reasoningEffort: "low",
           messages: [
             {
