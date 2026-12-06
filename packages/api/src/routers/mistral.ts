@@ -1,8 +1,9 @@
+import { Mistral } from "@mistralai/mistralai";
+import type { ContentChunk } from "@mistralai/mistralai/models/components";
+import { SDKError } from "@mistralai/mistralai/models/errors";
 import { z } from "zod";
 import { publicProcedure, router } from "../index";
 import { env } from "@etd/env/server";
-
-const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 
 const DEFAULT_APPRECIATION = `Un trimestre avec des résultats hétérogènes pour Adam. Vous produisez un travail sérieux manquant de régularité dans certaines disciplines. Vous avez montré une belle implication en classe soulignée par plusieurs professeurs, il faut maintenant l'étendre à toutes les disciplines. Allez Adam !
 Un deuxième trimestre dans la continuité du premier au niveau des résultats. La participation est active et Louis est davantage impliqué en classe. Cependant, des efforts sont toujours attendus quant à votre concentration et attitude qui se montrent trop fluctuantes. Le travail personnel est sérieux, mais se doit de gagner en rigueur afin de progresser.
@@ -21,15 +22,6 @@ Un beau premier trimestre.La maîtrise des connaissances et des compétences est
 
 const DEFAULT_PROMPT =
   "Rédige une appréciation globale encourageante et précise, avec un ton neutre et un vocabulaire accessible.";
-
-// Narrow typing for fetch responses so we don't depend on the global `Response`
-// type, which can differ between environments (e.g. local vs Vercel build).
-type FetchResponse = {
-  ok: boolean;
-  status: number;
-  text(): Promise<string>;
-  json(): Promise<unknown>;
-};
 
 const subjectAppreciationSchema = z.object({
   subjectName: z.string(),
@@ -112,6 +104,22 @@ function escapeRegExp(value: string) {
 
 function sanitizeAppreciation(raw: string) {
   return raw.replace(/\*\*/g, "").trim();
+}
+
+function extractTextContent(content: string | ContentChunk[] | null | undefined): string {
+  if (!content) {
+    return "";
+  }
+
+  if (typeof content === "string") {
+    return content;
+  }
+
+  return content
+    .filter((chunk): chunk is ContentChunk & { type: "text"; text: string } => chunk.type === "text")
+    .map((chunk) => chunk.text)
+    .join("")
+    .trim();
 }
 
 function truncateToMaxLength(text: string, maxLength: number = 400): string {
@@ -204,47 +212,38 @@ export const mistralRouter = router({
         appreciation: nameTransformer.anonymize(subject.appreciation),
       }));
 
-      const messages = [
-        {
-          role: "system",
-          content:
-            "Tu es un professeur principal français. Tu rédiges des appréciations globales synthétiques en te basant sur les appréciations matières existantes.",
-        },
-        {
-          role: "user",
-          content: buildUserPrompt(sanitizedPrompt, sanitizedSubjects, input.userAppreciations),
-        },
-      ];
+      const client = new Mistral({ apiKey });
 
-      const response = (await fetch(MISTRAL_API_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
+      let content: string;
+      try {
+        const response = await client.chat.complete({
           model: "mistral-large-latest",
-          messages,
           temperature: 0.4,
-          max_tokens: 300,
-        }),
-      })) as FetchResponse;
+          // Reasoning models spend tokens on thinking first; keep headroom for the final text.
+          maxTokens: 1024,
+          reasoningEffort: "low",
+          messages: [
+            {
+              role: "system",
+              content:
+                "Tu es un professeur principal français. Tu rédiges des appréciations globales synthétiques en te basant sur les appréciations matières existantes.",
+            },
+            {
+              role: "user",
+              content: buildUserPrompt(sanitizedPrompt, sanitizedSubjects, input.userAppreciations),
+            },
+          ],
+        });
 
-      if (!response.ok) {
-        const details = await response.text();
-        throw new Error(
-          `Échec de la génération de l'appréciation (code ${response.status}): ${details}`,
-        );
+        content = extractTextContent(response.choices?.[0]?.message?.content);
+      } catch (error) {
+        if (error instanceof SDKError) {
+          throw new Error(
+            `Échec de la génération de l'appréciation (code ${error.statusCode}): ${error.body}`,
+          );
+        }
+        throw error;
       }
-
-      const data = (await response.json()) as {
-        choices?: Array<{
-          message?: {
-            content?: string;
-          };
-        }>;
-      };
-      const content = data?.choices?.[0]?.message?.content;
 
       if (!content) {
         throw new Error("La réponse de Mistral ne contient pas de contenu exploitable.");
